@@ -4,8 +4,8 @@
 
 | 项 | 要求 |
 |---|---|
-| DeepSeek Harness | 0.2.x（依赖 `openai` SDK v7 的 `getDefaultFetch()` 行为） |
-| Node | ≥ 18（需要全局 `fetch` / `Request` / `Response`） |
+| DeepSeek Harness | 0.2.x（从 `0.2.0-rc.1` 起）或 0.3.x（从 `0.3.0-alpha.1` 起，含 `0.3.0-rc.1`） |
+| Node | 插件自身要求 ≥ 18；DSH `0.3.0-alpha.1` 和 `0.3.0-rc.1` 要求 `^24.22.3` 或 `>=26.13.1` |
 | 目标 profile | 默认 `web`，路径 `C:\Users\73985\.dsh\profiles\web` |
 | 前提 | 目标 provider 使用 `api: openai-responses` |
 
@@ -21,7 +21,7 @@ DSH 有两个不同的列表，别混淆：
 |---|---|---|
 | 设置 → 插件（运行时插件清单） | loader 里的每一行 entry | 会 |
 | 应用市场 → 已安装 | profile `package.json` 的 `dependencies` | **不会** |
-| 设置 → 插件 → 插件管理 → 已安装 | `dependencies` + `dsh.profile.bundles` + 官方目录 | **不会** |
+| 插件管理 → 已安装（DSH 0.3 从左侧栏进入插件页） | `dependencies` + `dsh.profile.bundles` + 官方目录 | **不会** |
 
 也就是说：**只把插件目录链接进 `node_modules` 再手工往 `cordis.patch.yml` 里插一行，插件能跑，但永远不会出现在「已安装」列表里。** 要让它在列表里可见、能开关、能升级，必须把它注册成 profile 的一个 bundle 包。
 
@@ -37,10 +37,10 @@ DSH 有两个不同的列表，别混淆：
 plugin_manager  action=install_bundle  target=D:/dsh-codex-responses
 ```
 
-等价命令行（版本不同命令名可能略有差异）：
+使用 DSH 0.3 命令行安装到 `web` profile：
 
 ```powershell
-dsh plugin install D:/dsh-codex-responses
+dsh plugin --profile web add D:/dsh-codex-responses
 ```
 
 安装成功后 `C:\Users\73985\.dsh\profiles\web\package.json` 会出现两处改动：
@@ -61,6 +61,8 @@ dsh plugin install D:/dsh-codex-responses
 ```
 plugin_manager  action=install_bundle  target=https://github.com/Lzzdyyy/dsh-codex-responses
 ```
+
+从 GitHub 安装过 `1.0.0` 的用户请更新到 `1.0.1`。若 `install_bundle` 返回 `already-installed`，先用 `remove_bundle` 移除旧包，再从上面的 GitHub 地址安装。使用本地 `link:` 的用户只需更新源码并重启 DSH。
 
 ### 开发调试：为什么还需要 junction？
 
@@ -167,7 +169,7 @@ PASS  真实请求 input_tokens 已降到两位数
 - [ ] profile 的 `package.json` 的 `dependencies` 里有 `dsh-codex-responses`
 - [ ] profile 的 `dsh.profile.bundles` 里有 `dsh-codex-responses`
 - [ ] profile 的 `cordis.patch.yml` 里**没有**重复的 `codex-responses-fix` 条目
-- [ ] 设置 → 插件 → 插件管理 → 已安装 里能看到本插件
+- [ ] 在插件页的「已安装」里能看到本插件
 - [ ] 目标 provider 的 `api` 是 `openai-responses`
 - [ ] `node test\smoke.mjs` 全绿
 - [ ] 真实会话的 `input_tokens` 不再包含那 4380

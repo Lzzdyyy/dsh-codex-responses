@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Codex Responses 指令补全",
+    "description": "启用后，仅为指定主机的 POST /responses 请求补齐空白或缺失的 instructions，避免网关注入默认提示词。默认仅匹配 api.codexhot.com，不改写已有的非空指令，不额外调用模型。"
+  }
+}

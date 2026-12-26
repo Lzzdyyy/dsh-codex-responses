@@ -79,11 +79,13 @@ curl -sS https://api.codexhot.com/v1/responses \
 
 ## 四、安装
 
+**版本兼容性**：插件 `1.0.2` 支持 DSH `0.4.x`（从 `0.4.0-alpha.1` 起，含 RC 和正式版，不含 `0.5` 预发布版），并保留原有 `0.2.x` / `0.3.x` 支持范围。已实测 `0.2.3-alpha.4`、`0.3.0-rc.1`、`0.4.0-alpha.1`。其余版本只验证范围匹配，未逐版运行。
+
 > 完整分步说明见 [docs/install.md](docs/install.md)。这里是最短路径。
 
 ### 1. 作为 bundle 安装（推荐，也是唯一能让它在「已安装」里可见的方式）
 
-本插件 `package.json` 已声明 `dsh.bundle.patch`，所以直接交给 DSH 的插件管理器安装即可——它会写 profile 的 `dependencies`、装依赖、把包名追加进 `dsh.profile.bundles`：
+从 [v1.0.2 发布页](https://github.com/Lzzdyyy/dsh-codex-responses/releases/tag/v1.0.2) 下载 `.tgz`，将本地绝对路径交给 DSH 插件管理器安装。若以前手工挂载过，先备份设置并移除旧的手工插入项，避免重复。开发时也可以直接安装源码目录：
 
 ```
 plugin_manager  action=install_bundle  target=D:/dsh-codex-responses
@@ -95,14 +97,14 @@ plugin_manager  action=install_bundle  target=D:/dsh-codex-responses
 plugin_manager  action=install_bundle  target=https://github.com/Lzzdyyy/dsh-codex-responses
 ```
 
-安装成功后 `C:\Users\73985\.dsh\profiles\web\package.json` 会有两处改动：
+以本地源码目录安装为例，当前 profile 的 `package.json` 会有两处改动：
 
 ```json
 "dependencies": { "dsh-codex-responses": "link:D:/dsh-codex-responses" },
 "dsh": { "profile": { "bundles": [ "...", "dsh-codex-responses" ] } }
 ```
 
-> ⚠️ 只做 `mklink /J` 把目录链接进 `node_modules`、再手工往 `cordis.patch.yml` 插一行，插件**能跑**，但「应用市场 → 已安装」和「插件管理 → 已安装」**永远不会列出它**——这两个列表的数据源是 profile 的 `dependencies` / `dsh.profile.bundles`，不是 patch 层的行。改代码即时生效的 `link:` 安装方式已经覆盖了开发场景，不需要手工 junction。
+> `link:` 安装不需要手工创建 junction。更新已链接的源码后，需要让插件管理器重新加载，见[安装指南](docs/install.md)。
 
 ### 2. patch 层由 bundle 自带，不要手工再插一遍
 
@@ -135,17 +137,13 @@ plugin_manager  action=install_bundle  target=https://github.com/Lzzdyyy/dsh-cod
         baseURL: https://api.codexhot.com/v1  # ← 保持官方地址，不要指向代理
 ```
 
-### 4. 重启 DSH
+### 4. 确认加载状态
 
-插件和 provider 配置都在启动/热重载时生效。provider 配置是 `patchReload: live`，但**插件首次挂载需要重启 DSH 进程**。
+以插件管理器的返回为准：`application: applied` 表示已经生效，无需重启。其他情况按 `nextStep` 操作，确认 `codex-responses-fix` 已处于 `active` 状态。不要添加版本豁免。
 
 ### 5. 验证
 
-```powershell
-node D:\dsh-codex-responses\test\smoke.mjs --live --key=sk-xxxxxx
-```
-
-期望看到 `input_tokens = 21` 左右、`16 passed, 0 failed`。
+在插件目录运行 `npm test`（15 项离线断言）。若已安装 DSH 0.4，可另运行 `npm run test:dsh`，详见 [离线集成验证](docs/install.md#52-跑自测)。两者均不访问中转站。
 
 ---
 
@@ -177,17 +175,13 @@ node D:\dsh-codex-responses\test\smoke.mjs --live --key=sk-xxxxxx
 - 不碰你的请求体里除 `instructions` 之外的任何字段（已有单测覆盖）；
 - 不改响应、不缓冲流式数据（只在请求发出前做一次 JSON 改写）；
 - 不会因为自身异常阻断业务：任何改写失败都原样透传；
-- 不收集、不记录你的 API key 或对话内容（`log: true` 也只打 URL 和长度）。
+- 不记录请求头或对话正文。调试日志包含完整 URL，启用日志可能包含 `placeholder`；请勿在 URL 或占位串中放入密钥，分享日志前请脱敏。
 
 ---
 
 ## 七、卸载
 
-```powershell
-# 1) 从 cordis.patch.yml 删掉 codex-responses-fix 条目
-# 2) 删掉 junction（脚本会先校验它确实是 junction，不会误删真实目录）
-powershell -ExecutionPolicy Bypass -File D:\dsh-codex-responses\scripts\uninstall.ps1
-```
+使用插件管理器禁用或移除 `dsh-codex-responses`。通过 bundle 安装的用户不需要运行旧版 junction 脚本。
 
 或者干脆把 provider 的 `api` 改回 `openai-completions`，天然免疫（代价是看不到 reasoning summary）。
 
@@ -199,7 +193,7 @@ powershell -ExecutionPolicy Bypass -File D:\dsh-codex-responses\scripts\uninstal
 |---|---|---|---|---|
 | 常驻进程 | 不需要 | 需要 | 不需要 | 不需要 |
 | 保留 reasoning summary | ✅ | ✅ | ✅ | ❌ |
-| DSH 升级影响 | 无（插件独立） | 无 | 版本目录被覆盖，需重打 | 无 |
+| DSH 升级影响 | 需检查版本范围与 SDK 行为 | 无 | 版本目录被覆盖，需重打 | 无 |
 | 失败面 | 极小（只影响带 input 的 POST /responses） | 代理挂了全挂 | 改第三方包 | 无 |
 | 可观测性 | `log: true` 有明细 | 有 | 无 | 无 |
 
@@ -218,7 +212,8 @@ D:\dsh-codex-responses\
 │   ├── install.md          # 分步安装与验证
 │   └── troubleshooting.md  # 排错手册
 ├── test\
-│   └── smoke.mjs           # 自测：15 项离线断言 + 可选联网验证
+│   ├── smoke.mjs           # 自测：15 项离线断言 + 可选联网验证
+│   └── dsh.mjs             # DSH 版本检查、Cordis 生命周期和 pi-ai 离线验证
 ├── scripts\
 │   ├── install.ps1         # 建 junction
 │   └── uninstall.ps1       # 安全移除 junction
@@ -228,6 +223,11 @@ D:\dsh-codex-responses\
 ---
 
 ## 十、变更记录
+
+### 1.0.2
+- 同步 `engines.dsh` 和可选 peer，新增 `>=0.4.0-alpha.1 <0.5.0-0`。不改写已有配置，不改变请求处理逻辑。
+- 新增使用 DSH 自带 Cordis 与 pi-ai 的离线集成测试，覆盖启用、卸载、重新加载和流式响应。
+- 为插件管理器提供中英文说明和图标。
 
 ### 1.0.1
 - 新增 DSH 0.3.x 支持（从 `0.3.0-alpha.1` 起，包含 `0.3.0-rc.1`），保留原有 0.2.x 兼容范围。

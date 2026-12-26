@@ -4,9 +4,9 @@
 
 | 项 | 要求 |
 |---|---|
-| DeepSeek Harness | 0.2.x（从 `0.2.0-rc.1` 起）或 0.3.x（从 `0.3.0-alpha.1` 起，含 `0.3.0-rc.1`） |
-| Node | 插件自身要求 ≥ 18；DSH `0.3.0-alpha.1` 和 `0.3.0-rc.1` 要求 `^24.22.3` 或 `>=26.13.1` |
-| 目标 profile | 默认 `web`，路径 `C:\Users\73985\.dsh\profiles\web` |
+| DeepSeek Harness | 0.2.x（从 `0.2.0-rc.1` 起）、0.3.x（从 `0.3.0-alpha.1` 起）或 0.4.x（从 `0.4.0-alpha.1` 起，含后续预发布和正式版本） |
+| Node | 插件自身要求 ≥ 18；使用 DSH 时以宿主要求为准，`0.4.0-alpha.1` 要求 `^24.22.3` 或 `>=26.13.1` |
+| 目标 profile | 以当前 DSH 的 profile 为准，下文以 `web` 为例 |
 | 前提 | 目标 provider 使用 `api: openai-responses` |
 
 > 如果你的 provider 还是 `openai-completions`，本插件不会产生任何效果 —— 那条通道本来就没有注入。
@@ -14,6 +14,8 @@
 ---
 
 ## 步骤 1：以 bundle 方式安装（推荐，唯一推荐）
+
+如果过去手工添加过插件，先备份设置，只移除旧 `insert` 中对应 `codex-responses-fix` 的手工挂载项。请保留其他插件和自定义配置覆盖。已经用插件管理器安装的用户无需手工修改 profile。
 
 DSH 有两个不同的列表，别混淆：
 
@@ -43,7 +45,7 @@ plugin_manager  action=install_bundle  target=D:/dsh-codex-responses
 dsh plugin --profile web add D:/dsh-codex-responses
 ```
 
-安装成功后 `C:\Users\73985\.dsh\profiles\web\package.json` 会出现两处改动：
+以本地目录安装为例，当前 profile 的 `package.json` 会出现两处改动：
 
 ```json
 "dependencies": {
@@ -62,19 +64,17 @@ dsh plugin --profile web add D:/dsh-codex-responses
 plugin_manager  action=install_bundle  target=https://github.com/Lzzdyyy/dsh-codex-responses
 ```
 
-从 GitHub 安装过 `1.0.0` 的用户请更新到 `1.0.1`。若 `install_bundle` 返回 `already-installed`，先用 `remove_bundle` 移除旧包，再从上面的 GitHub 地址安装。使用本地 `link:` 的用户只需更新源码并重启 DSH。
+在 DSH 0.4 上请使用 `1.0.2` 或更新的兼容版本。也可以从 [GitHub Release](https://github.com/Lzzdyyy/dsh-codex-responses/releases/tag/v1.0.2) 下载 `.tgz`，把安装目标改为其绝对路径。若提示 `already-installed`，请先保留自定义设置，再用插件管理器移除旧包、安装新包。使用本地 `link:` 的用户只需更新源码并让插件管理器重新加载。
 
-### 开发调试：为什么还需要 junction？
+### 开发调试：更新本地链接
 
-`install_bundle` 写入的是 `link:D:/dsh-codex-responses`，pnpm 会在 profile 的 `node_modules` 里建一个指向该目录的符号链接，改代码即时生效，**不需要**再手工 `mklink /J`。
+使用 `link:` 不需要手工创建 junction。在启用了 HMR 的 DSH 中，更新链接目录后，可按 `list_plugins` 返回的实际 `entryId` 重新启用该行来触发重组，即使原本已启用也有效：
 
-只有当你完全不经过 profile 的 `package.json`、想临时验证模块解析时，才用 junction：
-
-```powershell
-cmd /c mklink /J "C:\Users\73985\.dsh\profiles\web\node_modules\dsh-codex-responses" "D:\dsh-codex-responses"
+```
+plugin_manager  action=set_plugin  target=include:codex-responses-fix  enabled=true
 ```
 
-> ⚠️ 单做 junction **不会**让插件出现在任何「已安装」列表里，也不会让它进入 cordis 插件树 —— 它只解决模块解析。必须再经过步骤 1 的 bundle 注册。
+若旧版因版本不兼容被跳过，列表中没有该行，先更新源码，再用 `set_bundle` 对 `dsh-codex-responses` 设置 `enabled=true`。按步骤 4 确认是否已生效。
 
 ---
 
@@ -96,12 +96,6 @@ cmd /c mklink /J "C:\Users\73985\.dsh\profiles\web\node_modules\dsh-codex-respon
 bundle 注册后，DSH 启动时按 `dsh.profile.bundles` 的顺序叠加各 bundle 的 `dsh.bundle.patch`，再把 profile 自己的 `cordis.patch.yml` 叠上去。
 
 > ⚠️ **不要在 profile 的 `cordis.patch.yml` 里再手工插一个 `id: codex-responses-fix`。** 同一个 id 出现两次会让组合阶段直接失败；而带 `id` 但没有 `- insert:` 包裹的条目是「覆盖已存在的同名行」，目标行不存在时 DSH 只打一条警告然后静默跳过 —— 插件不出现也不报错，这是最常见的安装失败原因。
->
-> 如果你之前按老文档手工插过，先删掉那一段：
->
-> ```powershell
-> node D:\dsh-codex-responses\scripts\uninstall.ps1   # 或手工从 cordis.patch.yml 删除该 - insert: 块
-> ```
 
 想同时保护多个中转站，改 `hosts` 列表（改完需重启，或由 `patchReload: live` 生效）。
 
@@ -121,37 +115,42 @@ bundle 注册后，DSH 启动时按 `dsh.profile.bundles` 的顺序叠加各 bun
 
 ---
 
-## 步骤 4：重启 DSH（首次安装）
+## 步骤 4：确认插件生效
 
-`install_bundle` 会在 HMR 可用时实时重组（返回 `application: "applied"`），此时刷新页面即可。但如果返回 `needsRestart` 或者插件首次进入 cordis 插件树，请重启 DSH 进程。
-
-> ⚠️ 顺序提醒：如果你已经先把 provider 的 `api` 切成了 `openai-responses`，那么在重启之前，请求会处于「走 responses 通道但插件尚未加载」的状态 —— 中转站的注入会照常发生。**配置写入后请立即重启，不要中间插入对话。**
+`application: "applied"` 表示已生效，不需要重启。若返回 `restart-required`，请保存工作并重启 DSH；其他结果按 `nextStep` 处理。检查 `codex-responses-fix` 行的 `fiberPhase` 是否为 `active`。仅看到 bundle 勾选并不代表已加载。
 
 ---
 
 ## 步骤 5：验证
 
-### 5.1 看启动日志
+### 5.1 看请求日志
 
-`log: true` 时会在第一次请求时打：
+`log: true` 时，匹配并完成补全的请求会输出类似内容：
 
 ```
 [codex-responses] inject: https://api.codexhot.com/v1/responses 补入 instructions（…）
 ```
 
-`log: false` 时没有任何输出，属于正常。
+`skip` 表示已有非空指令，不需要补全。`log: false` 不输出逐请求日志，但仍可能出现启用和卸载日志。URL 和占位串请勿包含密钥。
 
 ### 5.2 跑自测
 
+在实际插件目录（或 `.tgz` 解压得到的 `package` 目录）运行：
+
 ```powershell
 # 离线：15 项断言，零成本，不联网
-node D:\dsh-codex-responses\test\smoke.mjs
+node .\test\smoke.mjs
 
-# 联网：额外验证一次真实上游
-node D:\dsh-codex-responses\test\smoke.mjs --live --key=sk-xxxxxx
+# 离线集成：使用符合 DSH 0.4 要求的 Node，DSH_INSTALL_DIR 指向 @deepseek-ai/dsh 包目录
+node .\test\dsh.mjs "$env:DSH_INSTALL_DIR"
+
+# 可选联网测试：使用已设置的 CODEXHOT_API_KEY，会产生一次真实上游请求
+node .\test\smoke.mjs --live
 ```
 
-联网部分期望输出：
+集成测试使用宿主版本检查器验证范围与边界，再用实际的 Cordis 和 pi-ai Responses 适配器模拟发送，只有 HTTP 传输被替换。测试不会访问真实网关或使用真实密钥。已验证 `0.4.0-alpha.1`，其他 0.4.x 版本的范围匹配不等同于逐版实测。
+
+联网部分示例输出（实际消耗取决于模型和网关）：
 
 ```
 input_tokens = 21   instructions 归因 = 14
@@ -160,7 +159,7 @@ PASS  真实请求 input_tokens 已降到两位数
 
 ### 5.3 看真实会话
 
-在 DSH 里新建会话，用 `codexhot-deepseek / gpt-6.2-sol` 发一句话。若该轮 `input_tokens` 是两位数到几百（取决于上下文），而不是「你的 prompt 量 + 4380」，即成功。
+在目标 provider 的匹配请求上检查 `inject` 或 `skip` 日志。要评估实际节省量，请比较同一模型、上下文、工具集及网关配置下的用量。DSH 的系统提示词和工具定义也计入输入，不能用固定的 token 总数判断插件是否生效。
 
 ---
 
@@ -172,7 +171,7 @@ PASS  真实请求 input_tokens 已降到两位数
 - [ ] 在插件页的「已安装」里能看到本插件
 - [ ] 目标 provider 的 `api` 是 `openai-responses`
 - [ ] `node test\smoke.mjs` 全绿
-- [ ] 真实会话的 `input_tokens` 不再包含那 4380
+- [ ] 需要在线核实时，匹配请求的日志和网关用量符合预期
 
 ---
 
@@ -182,7 +181,7 @@ PASS  真实请求 input_tokens 已降到两位数
 
 原因：只用 junction 链接了 `node_modules`，或只在 `cordis.patch.yml` 里手工插了一行，没有把包注册进 profile 的 `dependencies` / `dsh.profile.bundles`。
 
-修复：用步骤 1 的 `install_bundle` 重装一次（会同时写入这两处），再删掉手工插入的 patch 行（避免 id 重复）。
+修复：按步骤 1 先备份并清理旧的手工挂载项，再用 `install_bundle` 注册 bundle。
 
 ### 插件加载了，但「设置 → 插件」里看不见
 

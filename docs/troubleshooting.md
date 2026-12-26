@@ -94,12 +94,7 @@ node -e "console.log(require.resolve('dsh-codex-responses', {paths:['C:\\Users\\
 
 ## 症状 6：升级 DSH 之后失效
 
-本插件不修改 DSH 的任何文件，升级不会破坏它。但升级可能：
-
-- 换掉 `openai` SDK 版本（若新版本改变了 `getDefaultFetch()` 的取值时机，hook 会失效）→ 回到症状 1 的第 ④ 条验证；
-- 重置 `cordis.patch.yml`（某些升级流程会重写 profile 配置）→ 检查条目是否还在。
-
-排查顺序：先看 patch 条目，再跑 `node test\smoke.mjs`（离线全绿说明插件代码本身没问题），再开 `log: true` 看有没有拦截记录。
+先看 `list_bundles` 是否报告 `incompatible-version`。DSH 0.4.x 从 `0.4.0-alpha.1` 起请使用插件 `1.0.2` 或更新的兼容版本，不要添加豁免。按[安装指南](install.md)更新并检查 `fiberPhase`。如果已激活但未生效，运行离线集成测试，检查新版 pi-ai 与 OpenAI SDK 的请求行为。
 
 ---
 
@@ -131,23 +126,7 @@ input_tokens = 21   instructions 归因 = 14
 
 ## 症状 9：重启 DSH 后，已安装插件列表里根本找不到它
 
-DSH 不报错，`cordis.patch.yml` 里也确实写了这一条，但列表里就是没有。
-
-**首要原因：条目没有用 `- insert:` 包裹。** patch 层的方言规定，带 `id` 但没有 `insert` 的条目是"覆盖已存在的同名行"；目标行不存在时 DSH 只打一条警告然后**静默跳过**。所以 `- id: codex-responses-fix` 这种写法会被整条丢弃。自检：
-
-```powershell
-Select-String -Path "$env:USERPROFILE\.dsh\profiles\web\cordis.patch.yml" -Pattern 'codex-responses-fix' -Context 3,0
-```
-
-正确形态是上面三行里能看到 `- insert:`，插件行缩进 4 空格；错误形态是插件行与其它顶层元素一样顶格。
-
-**次要原因**：junction 没建 / 名字对不上。检查 plugin 目录是否为 junction 且指向本仓库：
-
-```powershell
-Get-Item "$env:USERPROFILE\.dsh\profiles\web\node_modules\dsh-codex-responses" | Select-Object LinkType,Target
-```
-
-**好消息**：patch 层是**热重载**的（`patchReload: live`）。把语法改对之后**不用重启**，插件列表会立刻多出：
+只添加手工挂载项或创建 junction 不会在插件管理器中注册 bundle。检查当前 profile，按[安装指南](install.md)用插件管理器安装。插件已经自带 `insert`，不要在 profile 中重复插入。再用 `list_plugins` 确认运行状态：
 
 ```
 entryId=include:codex-responses-fix  moduleName=dsh-codex-responses  enabled=true  fiberPhase=active

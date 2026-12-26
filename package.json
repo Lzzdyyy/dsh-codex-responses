@@ -1,6 +1,6 @@
 {
   "name": "dsh-codex-responses",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "DeepSeek Harness 插件：绕开第三方中转站 /v1/responses 通道的 Codex CLI 系统提示词强制注入，消除多余 token 计费与规则冲突导致的旁白。",
   "keywords": [
     "dsh",
@@ -12,14 +12,22 @@
     "fix"
   ],
   "type": "module",
+  "scripts": {
+    "test": "node test/smoke.mjs",
+    "test:dsh": "node test/dsh.mjs"
+  },
   "main": "lib/index.js",
   "exports": {
     ".": "./lib/index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
   "files": [
     "lib/",
+    "locale/*.json",
+    "icon.svg",
     "docs/",
     "test/",
     "cordis.patch.yml",
@@ -32,7 +40,7 @@
     }
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh": ">=0.2.0-rc.1 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0"
+    "@deepseek-ai/dsh": ">=0.2.0-rc.1 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0 || >=0.4.0-alpha.1 <0.5.0-0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh": {
@@ -40,6 +48,7 @@
     }
   },
   "engines": {
+    "dsh": ">=0.2.0-rc.1 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0 || >=0.4.0-alpha.1 <0.5.0-0",
     "node": ">=18"
   },
   "repository": {

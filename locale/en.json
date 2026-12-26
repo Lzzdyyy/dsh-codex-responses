@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Codex Responses instructions",
+    "description": "Fills missing or blank instructions on POST /responses requests to configured hosts to prevent gateway fallback prompts. Only api.codexhot.com matches by default. Existing nonblank instructions are preserved. No extra model calls."
+  }
+}

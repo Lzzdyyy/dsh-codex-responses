@@ -1,245 +1,108 @@
 # dsh-codex-responses
 
-DeepSeek Harness 插件：**绕开第三方中转站 `/v1/responses` 通道的系统提示词强制注入**，消除多余的 token 计费，以及由此引发的「模型正文里大量边界声明 / 操作前旁白」。
+[npm](https://www.npmjs.com/package/dsh-codex-responses) · [安装指南](docs/install.md) · [实验记录](docs/design.md) · [常见问题](docs/troubleshooting.md)
 
-> **一句话概括**
->
-> 部分 GPT 中转站会在 Responses API 下、当请求体的 `instructions` 为空时，自动注入一份 Codex 默认提示词；而 DeepSeek Harness 默认不发送 `instructions` 字段，于是上游 API 同时收到**两份 system prompt** —— 一套来自中转站的 Codex 提示词，一套来自 DSH 自己的系统提示。两套规则大量重复又局部冲突，模型被迫在正文里反复对齐边界，输出质量随之下降。本插件正是为解决这个问题而写：它在出站请求里补一个非空 `instructions`，让中转站不再兜底注入，从而只保留 DSH 自己的那一份 system prompt。
+让 DeepSeek Harness（DSH）继续使用 OpenAI Responses API，同时避免部分中转站在请求里额外塞入一份 Codex CLI 默认提示词。**默认只对 `api.codexhot.com` 生效。**
 
-> 实测效果：同一个请求，`input_tokens` 从 **4387** 降到 **21**，工具调用与流式行为完全不变。
+## 为什么需要它？
 
----
+DSH 已经把系统指令放在 `input` 数组的 `developer` 消息里，但请求顶层的 `instructions` 可能留空。有些中转站为了兼容 Codex CLI，看到这个字段为空就会补上一整套默认指令。结果是，模型既收到了 DSH 的规则，又收到了另一套面向 Codex CLI 的工具说明和操作要求。
 
-## 一、它解决什么问题
+这会增加输入 token，也可能让模型反复解释下一步操作，或者提到当前环境没有的工具。插件只在匹配的请求缺少非空 `instructions` 时补上一句短提示，让中转站不再触发这条默认规则。DSH 原有的 `developer` 消息仍在原处。
 
-部分中转站（已知：`api.codexhot.com`）为了兼容 OpenAI Codex CLI，会在 `POST /v1/responses` 请求「没有携带非空白 `instructions` 字段」时，**自动前置注入约 4380 token 的 Codex CLI 官方系统提示词**。
+**你需要安装吗？**
 
-如果你的客户端符合下面两条，就会中招：
+- 使用 `openai-responses`，且中转站会在 `instructions` 为空时补入默认提示词：适用。
+- 使用 `/chat/completions`、请求已有非空 `instructions`，或网关没有上述行为：通常不需要安装。
+- 如果网关无论如何都会追加指令，本插件不能删除网关在服务端加入的内容。
 
-1. 走 `/v1/responses` 通道（OpenAI Responses API）；
-2. 客户端自己不发 `instructions` 字段，而是把自己的系统提示词放在 `input` 数组的 `developer` 消息里（DeepSeek Harness 的 pi-ai 适配器正是如此）。
+### 如何判断网关是否有这个行为
 
-中招后的症状：
+向同一网关和模型发送两次相同的最小请求，例如 `input: "hi"`。第一次省略 `instructions`，第二次只增加 `"instructions": "."`，比较两次响应的 `usage.input_tokens`。真实请求可能产生费用。
 
-| 症状 | 说明 |
-|---|---|
-| 每次请求的 `input_tokens` 莫名多出约 4380 | 账单上升，缓存命中只是折扣，不算消失 |
-| 模型正文里反复出现「我只做只读分析」「本轮不修改文件」「已确认没有破坏性操作」 | 注入的 CLI 提示词要求「编辑前先简短说明」「不确定先征求批准」，与客户端自己的规则并存 |
-| 模型提到自己没见过的工具 | 注入文本描述了 `apply_patch`、`multi_tool_use.parallel` 等 Codex 独有工具 |
-| 同样是这个中转站，Codex 客户端却「正常」 | Codex 自己本来就发同一份 instructions，注入对它属于幂等重复 |
+下面是本项目在 `api.codexhot.com` 的一次对照结果，不代表其他网关或实际 DSH 会话的固定用量：
 
----
+| 顶层 `instructions` | 输入 token |
+| --- | ---: |
+| 缺失、空串或纯空白 | 4,387 |
+| `"."` | 12 |
+| 插件默认占位句 | 21 |
 
-## 二、工作原理（一句话）
+如果两次用量相近，不必仅因模型回复冗长就安装。完整会话还包含历史消息、工具定义和 DSH 指令；评估效果时要保持这些条件相同。详见[实验方法与数据](docs/design.md)。
 
-中转站只在 `instructions` **缺失 / 空串 / 纯空白** 时才兜底注入。本插件在出站 HTTP 层给这类请求补一个中性占位串，`instructions` 恒为非空，注入即消失。
+## 从 npm 安装
 
-客户端真正的系统提示词在 `input` 的 `developer` 消息里，**与 `instructions` 字段互不干扰** —— 实测把占位串塞进去之后，`input` 里的指令照常生效（模型能正确答出埋入 developer 消息中的秘密词）。
+在 DSH 的插件管理器中，使用 npm 包名 **`dsh-codex-responses`** 安装到正在使用的 profile。也可以在 DSH 对话中直接说：
 
-### 为什么 hook `globalThis.fetch` 是可靠的
+> 请用插件管理器从 npm 安装并启用 dsh-codex-responses，确认 codex-responses-fix 已处于 active 状态。
 
-不是猜测，是查过源码的：
+如果使用 DSH CLI，例如安装到 `web` profile：
 
-- `@earendil-works/pi-ai/dist/api/openai-responses.js` 在**每次请求时**都 `new OpenAI(...)` 构造客户端；
-- 官方 `openai` SDK（v7）在构造函数里执行 `this.fetch = options.fetch ?? Shims.getDefaultFetch()`；
-- 而 `Shims.getDefaultFetch()` 返回的是**构造那一刻**的 `globalThis.fetch`。
-
-所以只要插件在任何 LLM 请求之前完成包装，pi-ai 之后新建的每个客户端都会拿到被包装过的 fetch。DSH 启动时加载插件远早于第一次对话，满足这个前提。
-
-详细证据链见 [docs/design.md](docs/design.md)。
-
----
-
-## 三、30 秒判断你有没有中招
-
-```bash
-KEY=sk-xxxxxx
-
-# 输入只有 "hi"，看 input_tokens
-curl -sS https://api.codexhot.com/v1/responses \
-  -H "content-type: application/json" -H "authorization: Bearer $KEY" \
-  -d '{"model":"gpt-6.2-sol","input":"hi","store":false,"max_output_tokens":8}'
+```sh
+dsh plugin --profile web add dsh-codex-responses
 ```
 
-- `input_tokens` ≈ **4387** → 中招，装本插件；
-- `input_tokens` ≈ **7** → 中转站没这问题，或你已走了 `/chat/completions`。
+将 `web` 换成实际的 profile 名称。要固定版本，可把包名写成 `dsh-codex-responses@1.0.2`。普通项目目录里的 `npm install` 只添加项目依赖，不等于在 DSH 中启用插件。
 
-再补一条更直接的判据：
+1. 确认目标 provider 的 `api` 是 `openai-responses`，并核对 `baseURL` 的主机名。无需另起本地代理。
+2. 确认当前 profile 已启用该 bundle，且 `codex-responses-fix` 为 `active`。如果插件管理器返回 `restart-required`，保存工作后重启 DSH。
+3. 如果使用其他网关，按下节设置 `hosts`。插件自带挂载配置，不要再手动 `insert` 同一条目。
 
-```bash
-# 加一个 "." 当 instructions，注入应该立刻消失
-curl -sS https://api.codexhot.com/v1/responses \
-  -H "content-type: application/json" -H "authorization: Bearer $KEY" \
-  -d '{"model":"gpt-6.2-sol","input":"hi","store":false,"max_output_tokens":8,"instructions":"."}'
-```
+**兼容性：** 插件 1.0.2 支持 DSH 0.2.x（从 `0.2.0-rc.1` 起）、0.3.x（从 `0.3.0-alpha.1` 起）和 0.4.x（从 `0.4.0-alpha.1` 起），不含 0.5.0 及其预发行版。已实测 `0.2.3-alpha.4`、`0.3.0-rc.1`、`0.4.0-alpha.1`，其余版本未逐一运行。Node.js 版本还须符合 DSH 宿主要求。
 
-`input_tokens` 掉到 **12** 左右，就证明「补非空 instructions 即可」这条路径成立。
+从旧版手工挂载迁移、安装本地源码或 GitHub 发行包，请看[分步安装指南](docs/install.md)。
 
----
+## 配置
 
-## 四、安装
-
-**版本兼容性**：插件 `1.0.2` 支持 DSH `0.4.x`（从 `0.4.0-alpha.1` 起，含 RC 和正式版，不含 `0.5` 预发布版），并保留原有 `0.2.x` / `0.3.x` 支持范围。已实测 `0.2.3-alpha.4`、`0.3.0-rc.1`、`0.4.0-alpha.1`。其余版本只验证范围匹配，未逐版运行。
-
-> 完整分步说明见 [docs/install.md](docs/install.md)。这里是最短路径。
-
-### 1. 作为 bundle 安装（推荐，也是唯一能让它在「已安装」里可见的方式）
-
-从 [v1.0.2 发布页](https://github.com/Lzzdyyy/dsh-codex-responses/releases/tag/v1.0.2) 下载 `.tgz`，将本地绝对路径交给 DSH 插件管理器安装。若以前手工挂载过，先备份设置并移除旧的手工插入项，避免重复。开发时也可以直接安装源码目录：
-
-```
-plugin_manager  action=install_bundle  target=D:/dsh-codex-responses
-```
-
-从 GitHub 安装：
-
-```
-plugin_manager  action=install_bundle  target=https://github.com/Lzzdyyy/dsh-codex-responses
-```
-
-以本地源码目录安装为例，当前 profile 的 `package.json` 会有两处改动：
-
-```json
-"dependencies": { "dsh-codex-responses": "link:D:/dsh-codex-responses" },
-"dsh": { "profile": { "bundles": [ "...", "dsh-codex-responses" ] } }
-```
-
-> `link:` 安装不需要手工创建 junction。更新已链接的源码后，需要让插件管理器重新加载，见[安装指南](docs/install.md)。
-
-### 2. patch 层由 bundle 自带，不要手工再插一遍
-
-仓库根目录的 `cordis.patch.yml` 就是挂载本体：
+以下是插件 `config` 的示例。替换示例域名，只列出确实需要补全指令的网关。
 
 ```yaml
-- insert:
-    - id: codex-responses-fix
-      name: dsh-codex-responses
-      config:
-        hosts:
-          - api.codexhot.com
-        placeholder: Follow the developer instructions supplied in the input array.
-        log: false
+hosts:
+  - api.codexhot.com
+  - gateway.example.com
+placeholder: Follow the developer instructions supplied in the input array.
+pathSuffix: /responses
+log: false
 ```
 
-> ⚠️ **不要在 profile 的 `cordis.patch.yml` 里再手工插一个 `id: codex-responses-fix`。** 同一 id 出现两次会让组合阶段直接失败；而带 `id` 但没有 `- insert:` 包裹的条目是「覆盖已存在的同名行」，目标行不存在时 DSH 只打警告然后静默跳过——插件不出现也不报错，这是最常见的安装失败原因。老文档里手工插过的话，先删掉那一段。
+| 配置项 | 默认值 | 用途 |
+| --- | --- | --- |
+| `hosts` | `["api.codexhot.com"]` | 按主机名或带端口的主机精确匹配，不写协议和路径。空列表停用改写。 |
+| `placeholder` | 上面的英文句子 | 提醒模型遵循 `input` 里的指令。不能是空串或纯空白。 |
+| `pathSuffix` | `/responses` | 只匹配路径以此结尾的请求。 |
+| `log` | `false` | 临时打开后可查看逐请求的 `inject` 和 `skip` 日志。 |
 
-想同时保护多个中转站，改 `hosts` 列表。
+## 怎么确认它在工作？
 
-### 3. 把 provider 改回 responses 通道
+临时将 `log` 设为 `true`，让配置生效后，通过目标 provider 发送一条短消息。
 
-插件只在走 `/v1/responses` 时才有意义。把目标 provider 的 `api` 改回来：
+- `inject`：插件已补全 `instructions`。是否节省 token 还要看网关返回的用量。
+- `skip`：请求本身已有非空指令，插件未覆盖。
+- 没有这两种日志：先核对 profile、插件状态、实际主机和请求路径，再看[排错手册](docs/troubleshooting.md)。
 
-```yaml
-      codexhot-deepseek:
-        displayName: 热核福利组
-        apiKeyEnv: CODEXHOT_DEEPSEEK_API_KEY
-        api: openai-responses                 # ← 从 openai-completions 改回
-        baseURL: https://api.codexhot.com/v1  # ← 保持官方地址，不要指向代理
+排查完请关闭调试日志。日志可能包含完整 URL，启用插件时也可能打印占位句；不要把密钥放入 URL 或占位句，分享日志前请脱敏。
+
+## 工作边界与卸载
+
+插件在 DSH 进程中包装 `globalThis.fetch`，因此同一进程中其他组件发往匹配端点的请求也可能被处理。它只尝试改写符合条件的 POST JSON 请求，改写后移除旧的 `Content-Length`，不改写响应或缓存 SSE 流。无法解析的请求原样转发；绕过全局 `fetch` 的客户端不受影响。
+
+在插件管理器中禁用或移除 `dsh-codex-responses` 即可。卸载时插件会移除自己的包装，无需更换 provider 或运行旧版链接脚本。
+
+## 开发与验证
+
+在源码目录运行以下离线测试，无需网关 API 密钥：
+
+```sh
+npm test
+npm run test:dsh
 ```
 
-### 4. 确认加载状态
+第一条检查请求匹配、字段保留和卸载行为。第二条需要把 `DSH_INSTALL_DIR` 指向已安装的 `@deepseek-ai/dsh` 包目录，使用真实的 Cordis 和 pi-ai 适配器验证版本边界、加载、卸载、重载和流式响应。详见[测试说明](docs/install.md#52-跑自测)。
 
-以插件管理器的返回为准：`application: applied` 表示已经生效，无需重启。其他情况按 `nextStep` 操作，确认 `codex-responses-fix` 已处于 `active` 状态。不要添加版本豁免。
+## 版本记录
 
-### 5. 验证
+- **1.0.2**：支持 DSH 0.4.x，新增 Cordis / pi-ai 离线集成测试、中英文说明和图标。
+- **1.0.1**：支持 DSH 0.3.x，保留原有 0.2.x 兼容范围。
+- **1.0.0**：首次提供按主机和请求路径补全 `instructions` 的功能。
 
-在插件目录运行 `npm test`（15 项离线断言）。若已安装 DSH 0.4，可另运行 `npm run test:dsh`，详见 [离线集成验证](docs/install.md#52-跑自测)。两者均不访问中转站。
-
----
-
-## 五、配置项
-
-| 键 | 类型 | 默认值 | 说明 |
-|---|---|---|---|
-| `hosts` | string[] | `["api.codexhot.com"]` | 只处理这些主机的请求。同时匹配 `host`（含端口）与 `hostname`。**空数组 = 插件不生效**（安全默认）。 |
-| `placeholder` | string | `"Follow the developer instructions supplied in the input array."` | 空 `instructions` 时补入的串。必须非空白，否则插件启动即报错。约 14 token。 |
-| `pathSuffix` | string | `"/responses"` | 视为 responses 端点的路径后缀。 |
-| `log` | boolean | `false` | 打开后每次拦截/跳过都打一行日志，便于排错。 |
-
-想更省 token 可以把 `placeholder` 换成 `"."`（约 5 token），效果相同。
-**不要**用 `""` 或 `" "` —— 中转站会当作「未提供」，注入照旧。
-
-多个中转站都受影响时，`hosts` 直接列多个：
-
-```yaml
-    hosts:
-      - api.codexhot.com
-      - another-gateway.example.com
-```
-
----
-
-## 六、它不会做什么
-
-- 不改 `/chat/completions`、不对其它路径动手；
-- 不碰你的请求体里除 `instructions` 之外的任何字段（已有单测覆盖）；
-- 不改响应、不缓冲流式数据（只在请求发出前做一次 JSON 改写）；
-- 不会因为自身异常阻断业务：任何改写失败都原样透传；
-- 不记录请求头或对话正文。调试日志包含完整 URL，启用日志可能包含 `placeholder`；请勿在 URL 或占位串中放入密钥，分享日志前请脱敏。
-
----
-
-## 七、卸载
-
-使用插件管理器禁用或移除 `dsh-codex-responses`。通过 bundle 安装的用户不需要运行旧版 junction 脚本。
-
-或者干脆把 provider 的 `api` 改回 `openai-completions`，天然免疫（代价是看不到 reasoning summary）。
-
----
-
-## 八、与其它方案对比
-
-| | 本插件 | 本地代理 | 改 pi-ai 源码 | chat 通道 |
-|---|---|---|---|---|
-| 常驻进程 | 不需要 | 需要 | 不需要 | 不需要 |
-| 保留 reasoning summary | ✅ | ✅ | ✅ | ❌ |
-| DSH 升级影响 | 需检查版本范围与 SDK 行为 | 无 | 版本目录被覆盖，需重打 | 无 |
-| 失败面 | 极小（只影响带 input 的 POST /responses） | 代理挂了全挂 | 改第三方包 | 无 |
-| 可观测性 | `log: true` 有明细 | 有 | 无 | 无 |
-
----
-
-## 九、目录结构
-
-```
-D:\dsh-codex-responses\
-├── package.json            # 包元信息 + dsh.bundle.patch
-├── cordis.patch.yml        # bundle 层挂载片段
-├── lib\
-│   └── index.js            # 插件主体（唯一的运行时代码）
-├── docs\
-│   ├── design.md           # 原理与完整证据链（为什么这么断言）
-│   ├── install.md          # 分步安装与验证
-│   └── troubleshooting.md  # 排错手册
-├── test\
-│   ├── smoke.mjs           # 自测：15 项离线断言 + 可选联网验证
-│   └── dsh.mjs             # DSH 版本检查、Cordis 生命周期和 pi-ai 离线验证
-├── scripts\
-│   ├── install.ps1         # 建 junction
-│   └── uninstall.ps1       # 安全移除 junction
-└── README.md
-```
-
----
-
-## 十、变更记录
-
-### 1.0.2
-- 同步 `engines.dsh` 和可选 peer，新增 `>=0.4.0-alpha.1 <0.5.0-0`。不改写已有配置，不改变请求处理逻辑。
-- 新增使用 DSH 自带 Cordis 与 pi-ai 的离线集成测试，覆盖启用、卸载、重新加载和流式响应。
-- 为插件管理器提供中英文说明和图标。
-
-### 1.0.1
-- 新增 DSH 0.3.x 支持（从 `0.3.0-alpha.1` 起，包含 `0.3.0-rc.1`），保留原有 0.2.x 兼容范围。
-- 仅调整宿主版本声明，插件配置和请求改写逻辑不变，无需添加版本豁免。
-
-### 1.0.0
-- 首个版本：hook `globalThis.fetch`，对匹配主机的 `POST .../responses` 请求补非空 `instructions`。
-- 幂等安装、可安全卸载、异常透传。
-- 实测：`input_tokens` 4387 → 21，工具调用与 SSE 行为不变。
-
----
-
-## License
-
-MIT
+[MIT License](LICENSE) · [Lzzdyyy](https://github.com/Lzzdyyy)

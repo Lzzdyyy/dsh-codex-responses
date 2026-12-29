@@ -33,16 +33,24 @@ DSH 有两个不同的列表，别混淆：
 "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
 ```
 
-所以直接用 DSH 自带的插件管理器安装即可（会自动写 `dependencies`、装依赖、追加 `dsh.profile.bundles`）：
+推荐从 [npm](https://www.npmjs.com/package/dsh-codex-responses) 安装。请在 DSH 中让助手调用插件管理器（以下是工具参数，不是终端命令）：
 
+```text
+plugin_manager  action=install_bundle  target=dsh-codex-responses
 ```
+
+也可以使用 DSH CLI。以下命令以 `web` 为例，请替换为实际的 profile 名称：
+
+```sh
+dsh plugin --profile web add dsh-codex-responses
+```
+
+要锁定版本，可将目标写成 `dsh-codex-responses@1.0.2`。安装后检查当前 profile 的 bundle 注册状态和步骤 4 中的运行状态。仅在普通项目里执行 `npm install` 不会启用 DSH 插件。
+
+开发时可改用本地源码目录（与 npm 安装二选一）：
+
+```text
 plugin_manager  action=install_bundle  target=D:/dsh-codex-responses
-```
-
-使用 DSH 0.3 命令行安装到 `web` profile：
-
-```powershell
-dsh plugin --profile web add D:/dsh-codex-responses
 ```
 
 以本地目录安装为例，当前 profile 的 `package.json` 会出现两处改动：

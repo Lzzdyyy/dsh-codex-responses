@@ -1,0 +1,76 @@
+name: Publish to npm
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - package.json
+      - .github/workflows/publish.yml
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'Lzzdyyy/dsh-codex-responses' && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm test
+      - run: npm pack --dry-run --ignore-scripts
+      - name: Check version change and registry
+        id: version
+        env:
+          BEFORE: ${{ github.event.before }}
+        shell: bash
+        run: |
+          previous=$(git show "$BEFORE:package.json" | jq -er .version)
+          version=$(jq -er .version package.json)
+          if [[ "$version" == "$previous" ]]; then
+            echo "Version unchanged ($version); skipping publish."
+            exit 0
+          fi
+          versions=$(npm view dsh-codex-responses versions --json --registry=https://registry.npmjs.org/)
+          if jq -e --arg v "$version" 'index($v) != null' <<< "$versions"; then
+            echo "Version $version already published; skipping."
+            exit 0
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: verify
+    if: needs.verify.outputs.publish == 'true'
+    environment: npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: npm-publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Publish with npm trusted publishing (OIDC)
+        shell: bash
+        run: |
+          version=$(jq -er .version package.json)
+          args=()
+          if [[ "$version" == *-* ]]; then
+            args+=(--tag next)
+          fi
+          npm publish --access public --provenance --ignore-scripts --registry=https://registry.npmjs.org/ "${args[@]}"

@@ -56,6 +56,10 @@
     "url": "git+https://github.com/Lzzdyyy/dsh-codex-responses.git"
   },
   "homepage": "https://github.com/Lzzdyyy/dsh-codex-responses#readme",
+  "author": {
+    "name": "Lzzdyyy",
+    "url": "https://github.com/Lzzdyyy"
+  },
   "bugs": {
     "url": "https://github.com/Lzzdyyy/dsh-codex-responses/issues"
   },
